@@ -45,3 +45,9 @@ uv run -m main
 ```
 
 Press Enter to start recording, speak, press Enter to stop.
+
+## Tests
+
+```sh
+uv run pytest --cov=src/restaurant_voice_agent --cov-report=html
+```

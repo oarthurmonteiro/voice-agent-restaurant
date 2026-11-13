@@ -13,7 +13,7 @@ CHUNK_FRAMES = int(CANONICAL_SAMPLE_RATE * CHUNK_DURATION)
 def _wait_for_enter(stop_event: threading.Event) -> None:
     """Runs on its own thread so it can wait for input while the main
     thread is busy blocking on stream.read()."""
-    input()
+    _ = input()
     stop_event.set()
 
 
@@ -26,7 +26,7 @@ def record() -> bytes:
     with sd.RawInputStream(samplerate=CANONICAL_SAMPLE_RATE, channels=CHANNELS, dtype="int16") as stream:
         listener.start()
         while not stop_event.is_set():
-            data, overflowed = stream.read(CHUNK_FRAMES)
+            data, overflowed = stream.read(CHUNK_FRAMES) # pyright: ignore[reportUnknownMemberType]
             if overflowed:
                 print("warning: input overflowed, some audio was dropped", file=sys.stderr)
             chunks.append(bytes(data))
@@ -35,7 +35,7 @@ def record() -> bytes:
 
 def play(audio: bytes) -> None:
     with sd.RawOutputStream(samplerate=CANONICAL_SAMPLE_RATE, channels=CHANNELS, dtype="int16") as stream:
-        stream.write(audio)
+        _ = stream.write(audio) # pyright: ignore[reportUnknownMemberType]
 
 def pcm_to_int16(data: bytes) -> np.ndarray:
     return np.frombuffer(data, dtype=np.int16)

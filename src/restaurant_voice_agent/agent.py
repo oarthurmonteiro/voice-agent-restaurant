@@ -1,10 +1,8 @@
 import re
-from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from enum import StrEnum
-from typing import Any, override
+from typing import cast
 
+from restaurant_voice_agent.llm import LLMAdapter, Message, MessageRole, ToolCall
 from restaurant_voice_agent.tools import Tool
 
 MAX_CONSECUTIVE_TOOL_FAILURES = 2
@@ -31,120 +29,16 @@ reservations. If asked something unrelated, briefly say you can't help with \
 that and steer back.\
 """
 
-
-class MessageRole(StrEnum):
-    USER = "user"
-    ASSISTANT = "assistant"
-    TOOL = "tool"
-
-
-@dataclass
-class ToolCall:
-    id: str
-    name: str
-    arguments: dict[str, Any]
-
-
-@dataclass
-class Message:
-    role: MessageRole
-    content: str
-    tool_call_id: str | None = None  # set when role is TOOL, links back to the ToolCall.id it answers
-    tool_call: ToolCall | None = None  # set when role is ASSISTANT and this turn is a tool request
-
-
-@dataclass
-class LLMResponse:
-    text: str | None = None
-    tool_calls: list[ToolCall] = field(default_factory=list)
-
-    @property
-    def is_tool_call(self) -> bool:
-        return len(self.tool_calls) > 0
-
-
-class LLMAdapter(ABC):
-    @abstractmethod
-    def respond(self, history: list[Message], tools: list[dict[str, Any]], system: str) -> Iterator[LLMResponse]:
-        ...
-
-
-class LLMOllama(LLMAdapter):
-    def __init__(self, model: str = "llama3.2"):
-        self.model: str = model
-
-    @override
-    def respond(
-        self,
-        history: list[Message],
-        tools: list[dict[str, Any]],
-        system: str
-    ) -> Iterator[LLMResponse]:
-        import ollama
-
-        messages = [{"role": "system", "content": system}]
-        messages.extend(self._to_ollama_message(message) for message in history)
-        ollama_tools = [self._to_ollama_tool(tool) for tool in tools]
-
-        for chunk in ollama.chat(model=self.model, messages=messages, tools=ollama_tools, stream=True):
-            message = chunk.message
-            if message.tool_calls:
-                calls = [
-                    ToolCall(
-                        id=call.function.name,
-                        name=call.function.name,
-                        arguments=dict(call.function.arguments)
-                    )
-                    for call in message.tool_calls
-                ]
-                yield LLMResponse(tool_calls=calls)
-                return
-
-            if message.content:
-                yield LLMResponse(text=message.content)
-
-    @staticmethod
-    def _to_ollama_tool(tool: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {
-                "name": tool["name"],
-                "description": tool.get("description", ""),
-                "parameters": tool["parameters"],
-            },
-        }
-
-    @staticmethod
-    def _to_ollama_message(message: Message) -> dict[str, Any]:
-        if message.role == MessageRole.TOOL:
-            tool_name = message.tool_call_id
-            return {"role": "tool", "content": message.content, "tool_name": tool_name}
-
-        if message.role == MessageRole.ASSISTANT and message.tool_call is not None:
-            return {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {"function": {"name": message.tool_call.name, "arguments": message.tool_call.arguments}}
-                ],
-            }
-
-        return {"role": message.role.value, "content": message.content}
-
-
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s*")
+
 
 class Agent:
     def __init__(self, model: LLMAdapter, tools: dict[str, Tool], system_prompt: str = DEFAULT_SYSTEM_PROMPT):
         self.model: LLMAdapter = model
         self.tools: dict[str, Tool] = tools
-        self.tool_schemas: list[dict[str, Any]] = [tool.to_schema() for tool in tools.values()]
+        self.tool_schemas: list[dict[str, object]] = [tool.to_schema() for tool in tools.values()]
         self.system_prompt: str = system_prompt
         self.history: list[Message] = []
-
-    # def run(self, user_text: str, stream: bool = False) -> str | Iterator[str]:
-    #    sentences = self._run_stream(user_text)
-    #    return sentences if stream else "".join(sentences)
 
     def run(self, user_text: str) -> Iterator[str]:
         self.history.append(Message(role=MessageRole.USER, content=user_text))
@@ -207,7 +101,8 @@ class Agent:
         if tool is None:
             return f"error: unknown tool '{call.name}'", True
 
-        missing = [key for key in tool.parameters.get("required", []) if key not in call.arguments]
+        required = cast(list[str], tool.parameters.get("required", []))
+        missing = [key for key in required if key not in call.arguments]
         if missing:
             return f"error: missing required arguments: {', '.join(missing)}", True
 

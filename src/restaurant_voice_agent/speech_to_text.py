@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import final, override
 
 from faster_whisper import WhisperModel
 
@@ -11,6 +12,7 @@ class STTAdapter(ABC):
         ...
 
 
+@final
 class STTWhisper(STTAdapter):
     def __init__(self):
         self.model = WhisperModel(
@@ -20,10 +22,11 @@ class STTWhisper(STTAdapter):
             compute_type="int16",  # use "float16" on CUDA for better speed
         )
 
+    @override
     def transcribe(self, audio_buffer: bytes, language: str) -> str:
         samples = pcm_to_float32(audio_buffer)
 
-        segments, info = self.model.transcribe(
+        segments, info = self.model.transcribe( # pyright: ignore[reportUnknownMemberType]
             samples,
             beam_size=5,
             language=language,

@@ -1,8 +1,9 @@
 from time import time
 
-from restaurant_voice_agent.agent import Agent, LLMOllama
+from restaurant_voice_agent.agent import Agent
 from restaurant_voice_agent.audio import CHANNELS, play, record
 from restaurant_voice_agent.constants import CANONICAL_SAMPLE_RATE
+from restaurant_voice_agent.llm import LLMOllama
 from restaurant_voice_agent.speech_to_text import STTWhisper
 from restaurant_voice_agent.text_to_speech import TTSPiper
 from restaurant_voice_agent.tools import TOOLS
@@ -19,7 +20,7 @@ def main() -> None:
     )
 
     while True:
-        input("Press Enter to start recording an utterance...")
+        _ = input("Press Enter to start recording an utterance...")
         audio = record()
         start = time()
         transcript = stt_model.transcribe(audio, "pt")

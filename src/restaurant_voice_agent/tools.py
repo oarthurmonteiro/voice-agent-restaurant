@@ -3,22 +3,22 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
-from typing import Any
+from typing import NotRequired, TypedDict, cast
 
-from pydantic import create_model
+from pydantic import TypeAdapter
 
 
 @dataclass
 class Tool:
     name: str
     description: str
-    parameters: dict[str, Any]  # JSON schema for the tool's arguments, provider-neutral
-    handler: Callable[..., Any]  # may return any JSON-friendly type, not just str
+    parameters: dict[str, object]  # JSON schema for the tool's arguments, provider-neutral
+    handler: Callable[..., object]  # may return any JSON-friendly type, not just str
 
-    def to_schema(self) -> dict[str, Any]:
+    def to_schema(self) -> dict[str, object]:
         return {"name": self.name, "description": self.description, "parameters": self.parameters}
 
-    def invoke(self, **kwargs: Any) -> str:
+    def invoke(self, **kwargs: object) -> str:
         result = self.handler(**kwargs)
         return result if isinstance(result, str) else json.dumps(result, default=str)
 
@@ -26,17 +26,23 @@ class Tool:
 TOOLS: dict[str, Tool] = {}
 
 
-def tool(func: Callable[..., Any]) -> Callable[..., Any]:
+def tool[**P, R](func: Callable[P, R]) -> Callable[P, R]:
     """Register a plain function as a Tool, deriving its schema from type hints."""
     signature = inspect.signature(func)
-    fields: dict[str, Any] = {}
+    properties: dict[str, object] = {}
+    required: list[str] = []
     for name, param in signature.parameters.items():
-        annotation = param.annotation if param.annotation is not inspect.Parameter.empty else str
-        default = ... if param.default is inspect.Parameter.empty else param.default
-        fields[name] = (annotation, default)
+        raw_annotation = cast(object, param.annotation)
+        annotation = cast(type, raw_annotation) if raw_annotation is not inspect.Parameter.empty else str
+        properties[name] = TypeAdapter(annotation).json_schema()
 
-    parameters = create_model(func.__name__, **fields).model_json_schema()
-    description = inspect.getdoc(func) or ""
+        raw_default = cast(object, param.default)
+        if raw_default is inspect.Parameter.empty:
+            required.append(name)
+
+    parameters: dict[str, object] = {"type": "object", "properties": properties, "required": required}
+    description = inspect.getdoc(func)
+    assert description, "Docstring must not be empty"
 
     TOOLS[func.__name__] = Tool(
         name=func.__name__,
@@ -54,15 +60,19 @@ def get_current_time() -> str:
 
 @tool
 def get_opening_hours() -> dict[str, tuple[time, time]]:
-    """Get the hours that the establishment is opened, for every day of the week."""
+    """Get the hours that the establishment is opened, for every business day of the week."""
     return {
         day: (time(8), time(17))
         for day in ["monday", "tuesday", "wednesday", "thursday", "friday"]
     }
 
+class IsOpen(TypedDict):
+    open: bool
+    opens_at: NotRequired[str]
+    closes_at: NotRequired[str]
 
 @tool
-def is_open_now() -> dict[str, Any]:
+def is_open_now() -> IsOpen:
     """Check whether the establishment is open right now, using the current local date and time."""
     now = datetime.now()
     hours = get_opening_hours().get(now.strftime("%A").lower())
